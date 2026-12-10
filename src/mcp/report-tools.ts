@@ -23,7 +23,14 @@ export function registerReportTools(
     },
     async ({ definition, limit }, context) =>
       executeMcpTool(
-        () => execution.run(definition, { limit }, context.mcpReq.signal),
+        () =>
+          execution.run(
+            definition,
+            { limit },
+            {
+              signal: context.mcpReq.signal,
+            },
+          ),
         summarizeRunPage,
         context.mcpReq.signal,
       ),

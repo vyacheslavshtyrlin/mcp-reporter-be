@@ -15,6 +15,8 @@
 TASK-A -> TASK-B -> TASK-C
 ```
 
+После начала implementation этот план выполняется как единая Feature: завершение отдельной Task не является точкой handoff или ожидания нового подтверждения, кроме явно зафиксированных approval gates и блокеров.
+
 ## Task: <ID and outcome>
 
 - Related criteria: `AC-...`

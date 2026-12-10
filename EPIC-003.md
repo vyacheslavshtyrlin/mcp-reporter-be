@@ -1,6 +1,6 @@
 # EPIC-003 — PostgreSQL persistence
 
-**Статус:** согласован 26 октября 2026 года; реализация не начата.
+**Статус:** согласован 26 октября 2026 года; реализация начата. Текущие статусы ведутся в [`TASKS.md`](./TASKS.md).
 
 ## Цель и ценность
 
@@ -98,7 +98,7 @@ MCP transport
 
 ### Feature 1 — PostgreSQL и Prisma foundation
 
-1. **PERSIST-01 — Зафиксировать версии.** Проверить официальную совместимость и закрепить точные версии Prisma 7, `@prisma/adapter-pg`, `pg` и PostgreSQL 18.x.
+1. **PERSIST-01 — Зафиксировать версии.** Проверить официальную совместимость и закрепить точные версии Prisma 7, `@prisma/adapter-pg`, `pg` и PostgreSQL 18.x. Выбраны Prisma CLI/Client/adapter `7.10.1`, `pg`/`@types/pg` `8.23.1` и PostgreSQL image `18.6`.
 2. **PERSIST-02 — Добавить локальную БД.** Настроить Compose с фиксированным image tag, volume, loopback-доступом, healthcheck и локальными dev credentials.
 3. **PERSIST-03 — Валидировать конфигурацию.** Добавить `DATABASE_URL` в стартовую валидацию и документацию окружения без небезопасного production-default.
 4. **PERSIST-04 — Создать схему и миграцию.** Описать definitions, immutable versions, runs, snapshots и поля идемпотентности; применить initial migration.
@@ -164,4 +164,4 @@ MCP transport
 
 ## Рекомендуемый порядок выполнения
 
-Работа идёт по одной Feature, внутри неё — по одной Task. Следующий шаг после утверждения этого Epic: `PERSIST-01`, затем `PERSIST-02`…`PERSIST-07` и обязательный review Feature 1.
+Работа идёт по одной Feature целиком: Tasks внутри неё выполняются последовательно как проверяемые шаги без обязательной остановки между ними. После старта Feature 1 выполняются `PERSIST-01`…`PERSIST-07`, затем обязательный review и исправление принятых замечаний; только после итоговой проверки Feature результат возвращается как завершённый handoff.

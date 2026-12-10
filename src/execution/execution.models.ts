@@ -80,3 +80,13 @@ export interface ReportRunPage {
   readonly rows: readonly ReportRow[];
   readonly nextCursor: string | null;
 }
+
+export interface ReportRunListRequest {
+  readonly cursor?: string;
+  readonly limit: number;
+}
+
+export interface ReportRunListPage {
+  readonly items: readonly ReportRunSummary[];
+  readonly nextCursor: string | null;
+}

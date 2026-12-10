@@ -2,39 +2,66 @@ import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 
-import type {
-  ReportDefinitionInput,
-  ReportResult,
-} from '../reports/report.models.js';
+import type { ReportResult } from '../reports/report.models.js';
 import { EXECUTION_ERROR_CODE, ExecutionError } from './execution.error.js';
 import type {
   CompletedReportRun,
   FailedReportRun,
   ReportRun,
   ReportRunError,
+  ReportRunListPage,
+  ReportRunListRequest,
   ReportRunPage,
   ReportRunPageRequest,
   ReportRunSummary,
   RunningReportRun,
 } from './execution.models.js';
+import {
+  type CreateReportRun,
+  type CreateReportRunResult,
+  idempotencyConflict,
+  invalidReportRunTransition,
+  type ReportRunRepository,
+  reportRunNotFound,
+} from './report-run-repository.js';
 
 const MAX_PAGE_SIZE = 100;
 const MAX_RETAINED_RUNS = 100;
 
 @Injectable()
-export class InMemoryReportRunRepository {
+export class InMemoryReportRunRepository implements ReportRunRepository {
   private readonly runs = new Map<string, ReportRun>();
+  private readonly idempotency = new Map<
+    string,
+    { readonly payloadHash: string; readonly runId: string }
+  >();
 
-  create(definition: ReportDefinitionInput): ReportRun {
+  async create(input: CreateReportRun): Promise<CreateReportRunResult> {
+    if (input.clientRequestId !== undefined) {
+      const existing = this.idempotency.get(input.clientRequestId);
+      if (existing !== undefined) {
+        if (existing.payloadHash !== input.payloadHash) {
+          throw idempotencyConflict();
+        }
+        return { run: this.require(existing.runId), created: false };
+      }
+    }
+
     this.makeRoomForRun();
     const run = immutable<ReportRun>({
       id: randomUUID(),
-      definition,
+      definition: input.definition,
       status: 'queued',
       createdAt: now(),
     });
     this.runs.set(run.id, run);
-    return run;
+    if (input.clientRequestId !== undefined) {
+      this.idempotency.set(input.clientRequestId, {
+        payloadHash: input.payloadHash,
+        runId: run.id,
+      });
+    }
+    return { run, created: true };
   }
 
   private makeRoomForRun(): void {
@@ -45,6 +72,11 @@ export class InMemoryReportRunRepository {
     for (const [runId, run] of this.runs) {
       if (run.status === 'completed' || run.status === 'failed') {
         this.runs.delete(runId);
+        for (const [requestId, entry] of this.idempotency) {
+          if (entry.runId === runId) {
+            this.idempotency.delete(requestId);
+          }
+        }
         return;
       }
     }
@@ -56,10 +88,10 @@ export class InMemoryReportRunRepository {
     );
   }
 
-  claim(runId: string): RunningReportRun {
+  async claim(runId: string): Promise<RunningReportRun> {
     const run = this.require(runId);
     if (run.status !== 'queued') {
-      throw invalidTransition(runId, run.status, 'running');
+      throw invalidReportRunTransition(runId, run.status, 'running');
     }
 
     const running = immutable<RunningReportRun>({
@@ -71,10 +103,13 @@ export class InMemoryReportRunRepository {
     return running;
   }
 
-  complete(runId: string, result: ReportResult): CompletedReportRun {
+  async complete(
+    runId: string,
+    result: ReportResult,
+  ): Promise<CompletedReportRun> {
     const run = this.require(runId);
     if (run.status !== 'running') {
-      throw invalidTransition(runId, run.status, 'completed');
+      throw invalidReportRunTransition(runId, run.status, 'completed');
     }
 
     const completed = immutable<CompletedReportRun>({
@@ -87,10 +122,10 @@ export class InMemoryReportRunRepository {
     return completed;
   }
 
-  fail(runId: string, error: ReportRunError): FailedReportRun {
+  async fail(runId: string, error: ReportRunError): Promise<FailedReportRun> {
     const run = this.require(runId);
     if (run.status !== 'running') {
-      throw invalidTransition(runId, run.status, 'failed');
+      throw invalidReportRunTransition(runId, run.status, 'failed');
     }
 
     const failed = immutable<FailedReportRun>({
@@ -103,11 +138,14 @@ export class InMemoryReportRunRepository {
     return failed;
   }
 
-  get(runId: string): ReportRun {
+  async get(runId: string): Promise<ReportRun> {
     return this.require(runId);
   }
 
-  getPage(runId: string, request: ReportRunPageRequest): ReportRunPage {
+  async getPage(
+    runId: string,
+    request: ReportRunPageRequest,
+  ): Promise<ReportRunPage> {
     assertPageLimit(request.limit);
     const run = this.require(runId);
     const offset = decodeCursor(request.cursor, runId);
@@ -133,19 +171,63 @@ export class InMemoryReportRunRepository {
     });
   }
 
+  async list(request: ReportRunListRequest): Promise<ReportRunListPage> {
+    assertPageLimit(request.limit);
+    const ordered = [...this.runs.values()].sort(
+      (left, right) =>
+        right.createdAt.localeCompare(left.createdAt) ||
+        right.id.localeCompare(left.id),
+    );
+    const start = decodeListCursor(request.cursor, ordered);
+    const selected = ordered.slice(start, start + request.limit + 1);
+    const hasNextPage = selected.length > request.limit;
+    const items = selected.slice(0, request.limit).map(toSummary);
+    const last = items.at(-1);
+
+    return immutable({
+      items,
+      nextCursor:
+        hasNextPage && last !== undefined
+          ? encodeListCursor(last.createdAt, last.id)
+          : null,
+    });
+  }
+
+  async recoverInterrupted(): Promise<number> {
+    let recovered = 0;
+    for (const [runId, run] of this.runs) {
+      if (run.status !== 'running') {
+        continue;
+      }
+      const failed = immutable<FailedReportRun>({
+        ...run,
+        status: 'failed',
+        finishedAt: now(),
+        error: {
+          code: EXECUTION_ERROR_CODE.PROCESS_INTERRUPTED,
+          message: 'Report execution was interrupted by process restart',
+          retryable: true,
+        },
+      });
+      this.runs.set(runId, failed);
+      recovered += 1;
+    }
+    return recovered;
+  }
+
   private require(runId: string): ReportRun {
     const run = this.runs.get(runId);
     if (run === undefined) {
-      throw new ExecutionError(
-        EXECUTION_ERROR_CODE.REPORT_RUN_NOT_FOUND,
-        'Report run was not found',
-      );
+      throw reportRunNotFound();
     }
     return run;
   }
 }
 
-function toSummary(run: CompletedReportRun): ReportRunSummary {
+function toSummary(run: ReportRun): ReportRunSummary {
+  if (run.status !== 'completed') {
+    return run;
+  }
   const { rows: _rows, sourceRecords: _sourceRecords, ...result } = run.result;
   return { ...run, result };
 }
@@ -186,23 +268,50 @@ function decodeCursor(cursor: string | undefined, runId: string): number {
   }
 }
 
-function invalidTransition(
-  runId: string,
-  from: ReportRun['status'],
-  to: ReportRun['status'],
-): ExecutionError {
-  return new ExecutionError(
-    EXECUTION_ERROR_CODE.INVALID_REPORT_RUN_TRANSITION,
-    `Report run ${runId} cannot transition from ${from} to ${to}`,
-  );
-}
-
 function invalidPage(message: string, cause?: unknown): ExecutionError {
   return new ExecutionError(
     EXECUTION_ERROR_CODE.INVALID_REPORT_RUN_PAGE,
     message,
     { cause },
   );
+}
+
+function encodeListCursor(createdAt: string, id: string): string {
+  return Buffer.from(
+    JSON.stringify({ version: 1, kind: 'run-list', createdAt, id }),
+  ).toString('base64url');
+}
+
+function decodeListCursor(
+  cursor: string | undefined,
+  ordered: readonly ReportRun[],
+): number {
+  if (cursor === undefined) {
+    return 0;
+  }
+
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString('utf8'),
+    ) as Record<string, unknown>;
+    if (
+      decoded.version !== 1 ||
+      decoded.kind !== 'run-list' ||
+      typeof decoded.createdAt !== 'string' ||
+      typeof decoded.id !== 'string'
+    ) {
+      throw new Error('Invalid cursor payload');
+    }
+    const index = ordered.findIndex(
+      (run) => run.createdAt === decoded.createdAt && run.id === decoded.id,
+    );
+    if (index < 0) {
+      throw new Error('Cursor target no longer exists');
+    }
+    return index + 1;
+  } catch (error: unknown) {
+    throw invalidPage('Report run cursor is invalid', error);
+  }
 }
 
 function immutable<T>(value: T): T {

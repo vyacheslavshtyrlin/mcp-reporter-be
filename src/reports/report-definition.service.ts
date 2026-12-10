@@ -23,11 +23,9 @@ const MAX_POINTS = 1_500;
 
 @Injectable()
 export class ReportDefinitionService {
-  validateAndPlan(input: unknown, schema: DatasetSchema): ValidatedReportPlan {
-    let definition: ReportDefinitionInput;
-
+  parse(input: unknown): ReportDefinitionInput {
     try {
-      definition = parseReportDefinition(input);
+      return parseReportDefinition(input);
     } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         throw invalidDefinition(
@@ -39,6 +37,10 @@ export class ReportDefinitionService {
 
       throw error;
     }
+  }
+
+  validateAndPlan(input: unknown, schema: DatasetSchema): ValidatedReportPlan {
+    const definition = this.parse(input);
 
     assertSchemaIdentity(definition, schema);
     const fieldsByName = new Map(

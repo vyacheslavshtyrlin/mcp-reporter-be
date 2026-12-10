@@ -17,6 +17,7 @@ describe('verification harness', () => {
       'lint',
       'typecheck',
       'test:cov',
+      'test:integration',
       'build',
     ]);
     expect(getVerificationPlan('epic')).toEqual([

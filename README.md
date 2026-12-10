@@ -4,7 +4,7 @@ Backend-сервис, который превращает открытые ст�
 
 Проект нужен для сценариев, где модель должна не придумывать числа и не разбирать внешний API самостоятельно, а вызвать типизированный инструмент, получить данные из известного источника и выполнить детерминированный расчёт на backend. Первый источник — [World Development Indicators](https://databank.worldbank.org/source/world-development-indicators) Всемирного банка.
 
-> Проект учебный и production-like. Сейчас он предназначен для локального использования: аутентификация, постоянное хранилище и публичный deployment ещё не реализованы.
+> Проект учебный и production-like. Сейчас он предназначен для локального использования: аутентификация, сохраняемые определения отчётов и публичный deployment ещё не реализованы.
 
 ## Что уже умеет сервис
 
@@ -52,6 +52,8 @@ MCP-слой остаётся транспортной границей: он в
 ```bash
 npm ci
 cp .env.example .env
+docker compose up --detach --wait
+npm run db:migrate:deploy
 npm run start:dev
 ```
 
@@ -68,18 +70,21 @@ Copy-Item .env.example .env
 
 Для обращения к `/mcp` нужен MCP-клиент с поддержкой Streamable HTTP. Endpoint не является обычным REST API и по умолчанию слушает только loopback-интерфейс.
 
+PostgreSQL `18.6` публикуется только на `127.0.0.1:5432`; данные сохраняются в named volume. `DATABASE_URL` обязателен при старте приложения и не имеет production-default. Остановить локальную БД можно командой `docker compose down`; named volume при этом сохраняется.
+
 ## Проверки
 
 ```bash
 npm run check
 ```
 
-Команда последовательно запускает проверку форматирования, lint, typecheck, unit-тесты с coverage, e2e-тесты через настоящий MCP-клиент и production build. Unit/e2e-наборы не обращаются к живому World Bank API; live-проверка выполняется отдельно и вручную.
+Команда последовательно запускает проверку форматирования, lint, typecheck, unit-тесты с coverage, e2e-тесты через настоящий MCP-клиент и production build. Persistence integration и e2e-проверки сами поднимают изолированный PostgreSQL через Docker Compose; dev volume они не используют. Тесты не обращаются к живому World Bank API; live-проверка выполняется отдельно и вручную.
 
 Отдельные команды:
 
 ```bash
 npm test
+npm run test:integration
 npm run test:e2e
 npm run test:cov
 npm run typecheck
@@ -90,7 +95,7 @@ npm run build
 
 - `EPIC-001` — интеграция World Bank: завершена;
 - `EPIC-002` — отчёты через MCP Streamable HTTP: завершён, итоговый review пройден;
-- `EPIC-003` — PostgreSQL persistence: согласован, реализация ещё не начата;
+- `EPIC-003` — PostgreSQL persistence: в работе; foundation и персистентные запуски реализованы, следующая — Feature 3 с сохраняемыми определениями и версиями;
 - очередь, worker-процесс и второй источник не входят в текущий Epic.
 
 Актуальные Task и их статусы находятся в [`TASKS.md`](./TASKS.md). Детали текущего Epic — в [`EPIC-003.md`](./EPIC-003.md).

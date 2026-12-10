@@ -19,7 +19,7 @@ const verificationPlans: Readonly<
   Record<VerificationScope, readonly string[]>
 > = {
   task: [...commonChecks, 'test', 'build'],
-  feature: [...commonChecks, 'test:cov', 'build'],
+  feature: [...commonChecks, 'test:cov', 'test:integration', 'build'],
   epic: [...commonChecks, 'test:cov', 'test:e2e', 'build'],
 };
 

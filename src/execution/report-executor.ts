@@ -7,13 +7,16 @@ import { SourceRegistry } from '../sources/source-registry.js';
 import type { ExecutionDeadline } from './execution-deadline.js';
 import { EXECUTION_ERROR_CODE, ExecutionError } from './execution.error.js';
 import type { ReportRunError } from './execution.models.js';
-import { InMemoryReportRunRepository } from './in-memory-report-run-repository.js';
+import {
+  REPORT_RUN_REPOSITORY,
+  type ReportRunRepository,
+} from './report-run-repository.js';
 
 @Injectable()
 export class ReportExecutor {
   constructor(
-    @Inject(InMemoryReportRunRepository)
-    private readonly runs: InMemoryReportRunRepository,
+    @Inject(REPORT_RUN_REPOSITORY)
+    private readonly runs: ReportRunRepository,
     @Inject(SourceRegistry)
     private readonly sources: SourceRegistry,
     @Inject(ReportDefinitionService)
@@ -23,7 +26,7 @@ export class ReportExecutor {
   ) {}
 
   async execute(runId: string, deadline: ExecutionDeadline): Promise<void> {
-    const run = this.runs.claim(runId);
+    const run = await this.runs.claim(runId);
 
     try {
       deadline.throwIfInactive();
@@ -41,9 +44,9 @@ export class ReportExecutor {
       deadline.throwIfInactive();
       const result = this.engine.calculate(plan, batch);
       deadline.throwIfInactive();
-      this.runs.complete(runId, result);
+      await this.runs.complete(runId, result);
     } catch (error: unknown) {
-      this.runs.fail(runId, toReportRunError(error, deadline));
+      await this.runs.fail(runId, toReportRunError(error, deadline));
     }
   }
 }

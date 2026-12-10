@@ -7,6 +7,8 @@
 ```bash
 npm ci
 cp .env.example .env
+docker compose up --detach --wait
+npm run db:migrate:deploy
 npm run start:dev
 ```
 
@@ -22,9 +24,12 @@ Copy-Item .env.example .env
 NODE_ENV=development
 HOST=127.0.0.1
 PORT=3000
+DATABASE_URL=postgresql://mcp_reporter:mcp_reporter_dev@127.0.0.1:5432/mcp_reporter
 ```
 
 После старта MCP URL — `http://127.0.0.1:3000/mcp`. Healthcheck доступен по `GET http://127.0.0.1:3000/health`.
+
+`DATABASE_URL` обязателен. Локальный Compose публикует PostgreSQL только на loopback и сохраняет dev-данные в named volume. Тестовый harness использует отдельный ephemeral PostgreSQL на автоматически выбранном loopback-порту и не очищает dev-БД.
 
 ## Рекомендуемый workflow
 
@@ -114,12 +119,11 @@ type ToolResult<T> =
 - `rows` — текущую страницу строк `time_series` или `period_change`;
 - `nextCursor` — непрозрачный cursor следующей страницы либо `null`.
 
-Metadata завершённого отчёта включает coverage, warnings, provenance источника и признак полной транспортной загрузки. `runId` живёт только в памяти текущего процесса. Сервис хранит не более 100 запусков и при заполнении вытесняет самый старый terminal run, поэтому старый `runId` может стать недоступен ещё до перезапуска.
+Metadata завершённого отчёта включает coverage, warnings, provenance источника и признак полной транспортной загрузки. `ReportRun` и неизменяемый snapshot сохраняются в PostgreSQL, поэтому `runId` остаётся доступен после перезапуска приложения. Snapshot и переход запуска в `completed` фиксируются одной короткой транзакцией; исходные записи из JSONB повторно валидируются перед возвратом в application-код.
 
 ## Ограничения и безопасность
 
 - Максимальный размер страницы MCP-ответа — 100 строк; значение по умолчанию — 20.
-- In-memory repository хранит не более 100 запусков. Если вся ёмкость занята active runs, `run_report` возвращает retryable-ошибку `REPORT_RUN_CAPACITY_EXCEEDED`.
 - Общий deadline выполнения отчёта — 30 секунд.
 - Сервис не возвращает completed-результат, если загрузка хотя бы одной страницы источника завершилась ошибкой.
 - `null` от источника сохраняется как отсутствие значения и не превращается в ноль.

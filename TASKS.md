@@ -84,14 +84,14 @@
 
 ## EPIC-003 — PostgreSQL persistence
 
-**Статус:** согласован 26 октября 2026 года; реализация не начата.
+**Статус:** в работе с 26 октября 2026 года.
 
 **Цель:** заменить in-memory хранилище запусков на PostgreSQL и добавить сохраняемые версионируемые определения отчётов, транзакционность, конкурентную безопасность и идемпотентность.
 
 Подробные границы, решения, требования, Features, Tasks, приёмка и риски зафиксированы в [`EPIC-003.md`](./EPIC-003.md).
 
-- [ ] **Feature 1 — PostgreSQL и Prisma foundation** (`PERSIST-01`…`PERSIST-07`). Ближайшая Task — `PERSIST-01`.
-- [ ] **Feature 2 — Персистентные запуски и snapshots** (`PERSIST-08`…`PERSIST-14`).
+- [x] **Feature 1 — PostgreSQL и Prisma foundation** (`PERSIST-01`…`PERSIST-07`). Настроены PostgreSQL `18.6`, Prisma `7.10.1`, initial migration, `PersistenceModule`, изолированный integration-harness и проверки повторного deploy/drift. Feature review и повторный review после исправлений пройдены; открытых замечаний нет.
+- [x] **Feature 2 — Персистентные запуски и snapshots** (`PERSIST-08`…`PERSIST-14`). Введён асинхронный `ReportRunRepository` с runtime DI token, runtime переведён на Prisma adapter, а in-memory adapter сохранён для быстрых contract-тестов. Создание и завершение запусков транзакционно сохраняются в PostgreSQL вместе с immutable snapshot; добавлены атомарный claim, идемпотентность, восстановление прерванных запусков, пагинация и runtime-валидация данных из БД. Feature review и повторный review после исправлений пройдены; открытых замечаний нет. Следующая Feature начинается с `DEF-01`.
 - [ ] **Feature 3 — Сохранённые определения и версии** (`DEF-01`…`DEF-06`).
 - [ ] **Feature 4 — MCP tools и сквозная проверка** (`MCP-PERSIST-01`…`MCP-PERSIST-07`).
 

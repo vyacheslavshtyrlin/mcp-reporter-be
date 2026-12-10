@@ -19,7 +19,11 @@ import { DATA_SOURCE_ADAPTERS } from '../sources/sources.tokens.js';
 import { DEFAULT_REPORT_DEADLINE_MS } from './execution-deadline.js';
 import { EXECUTION_ERROR_CODE } from './execution.error.js';
 import { ExecutionModule } from './execution.module.js';
+import { InMemoryReportRunRepository } from './in-memory-report-run-repository.js';
 import { ReportExecutionService } from './report-execution.service.js';
+import { createReportPayloadHash } from './report-run-idempotency.js';
+import { REPORT_RUN_REPOSITORY } from './report-run-repository.js';
+import type { ReportRunRepository } from './report-run-repository.js';
 
 describe('ReportExecutionService', () => {
   let module: TestingModule | undefined;
@@ -51,7 +55,7 @@ describe('ReportExecutionService', () => {
       expect.any(AbortSignal),
     );
 
-    const second = service.getReportRun(first.run.id, {
+    const second = await service.getReportRun(first.run.id, {
       cursor: first.nextCursor as string,
       limit: 10,
     });
@@ -91,6 +95,101 @@ describe('ReportExecutionService', () => {
     expect(page.run).not.toHaveProperty('result');
   });
 
+  it('returns the existing run for the same idempotent request', async () => {
+    const adapter = fakeAdapter();
+    ({ module } = await createExecutionModule(adapter));
+    const service = module.get(ReportExecutionService);
+
+    const first = await service.run(
+      reportDefinition(),
+      { limit: 10 },
+      {
+        clientRequestId: 'same-request',
+      },
+    );
+    const repeated = await service.run(
+      reportDefinition(),
+      { limit: 10 },
+      {
+        clientRequestId: 'same-request',
+      },
+    );
+
+    expect(repeated.run.id).toBe(first.run.id);
+    expect(adapter.fetchRecords).toHaveBeenCalledOnce();
+    await expect(
+      service.run(
+        reportDefinition({ kind: 'period_change' }),
+        { limit: 10 },
+        { clientRequestId: 'same-request' },
+      ),
+    ).rejects.toMatchObject({
+      code: EXECUTION_ERROR_CODE.IDEMPOTENCY_CONFLICT,
+    });
+  });
+
+  it('executes an idempotent queued run left before dispatch', async () => {
+    const adapter = fakeAdapter();
+    ({ module } = await createExecutionModule(adapter));
+    const service = module.get(ReportExecutionService);
+    const repository = module.get<ReportRunRepository>(REPORT_RUN_REPOSITORY);
+    const definition = reportDefinition();
+    const { run: queued } = await repository.create({
+      definition,
+      clientRequestId: 'queued-request',
+      payloadHash: createReportPayloadHash(definition),
+    });
+
+    const page = await service.run(
+      definition,
+      { limit: 10 },
+      {
+        clientRequestId: 'queued-request',
+      },
+    );
+
+    expect(page.run).toMatchObject({ id: queued.id, status: 'completed' });
+    expect(adapter.fetchRecords).toHaveBeenCalledOnce();
+  });
+
+  it('returns the completed run when another idempotent caller claims it first', async () => {
+    const adapter = fakeAdapter();
+    ({ module } = await createExecutionModule(adapter));
+    const service = module.get(ReportExecutionService);
+    const repository = module.get<ReportRunRepository>(REPORT_RUN_REPOSITORY);
+    const originalCreate = repository.create.bind(repository);
+    let createCalls = 0;
+    let releaseFirstCreate!: () => void;
+    let signalFirstCreated!: () => void;
+    const firstCreateReleased = new Promise<void>((resolve) => {
+      releaseFirstCreate = resolve;
+    });
+    const firstCreated = new Promise<void>((resolve) => {
+      signalFirstCreated = resolve;
+    });
+    vi.spyOn(repository, 'create').mockImplementation(async (input) => {
+      const creation = await originalCreate(input);
+      createCalls += 1;
+      if (createCalls === 1) {
+        signalFirstCreated();
+        await firstCreateReleased;
+      }
+      return creation;
+    });
+    const definition = reportDefinition();
+    const options = { clientRequestId: 'racing-request' } as const;
+
+    const first = service.run(definition, { limit: 10 }, options);
+    await firstCreated;
+    const second = await service.run(definition, { limit: 10 }, options);
+    releaseFirstCreate();
+
+    await expect(first).resolves.toMatchObject({
+      run: { id: second.run.id, status: 'completed' },
+    });
+    expect(adapter.fetchRecords).toHaveBeenCalledOnce();
+  });
+
   it('rejects unsupported report semantics before fetching records', async () => {
     const adapter = fakeAdapter();
     ({ module } = await createExecutionModule(adapter));
@@ -112,13 +211,11 @@ describe('ReportExecutionService', () => {
     const setup = await createExecutionModule(fakeAdapter());
     module = setup.module;
 
-    expect(() =>
+    await expect(
       setup.service.getReportRun('missing', { limit: 10 }),
-    ).toThrowError(
-      expect.objectContaining({
-        code: EXECUTION_ERROR_CODE.REPORT_RUN_NOT_FOUND,
-      }),
-    );
+    ).rejects.toMatchObject({
+      code: EXECUTION_ERROR_CODE.REPORT_RUN_NOT_FOUND,
+    });
   });
 
   it('fails a run at the common deadline and aborts the source request', async () => {
@@ -228,7 +325,7 @@ describe('ReportExecutionService', () => {
     const execution = service.run(
       reportDefinition(),
       { limit: 10 },
-      controller.signal,
+      { signal: controller.signal },
     );
     controller.abort(new Error('client disconnected'));
     const page = await execution;
@@ -247,6 +344,8 @@ async function createExecutionModule(adapter: DataSourceAdapter): Promise<{
   const module = await Test.createTestingModule({
     imports: [ExecutionModule],
   })
+    .overrideProvider(REPORT_RUN_REPOSITORY)
+    .useClass(InMemoryReportRunRepository)
     .overrideProvider(DATA_SOURCE_ADAPTERS)
     .useValue([adapter])
     .compile();

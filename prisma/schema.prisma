@@ -1,0 +1,85 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ReportRunStatus {
+  QUEUED    @map("queued")
+  RUNNING   @map("running")
+  COMPLETED @map("completed")
+  FAILED    @map("failed")
+
+  @@map("report_run_status")
+}
+
+model ReportDefinition {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  name                  String
+  currentVersion        Int                       @default(1) @map("current_version")
+  createClientRequestId String?                   @unique(map: "report_definitions_create_client_request_id_key") @map("create_client_request_id")
+  createPayloadHash     String?                   @map("create_payload_hash") @db.Char(64)
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  versions              ReportDefinitionVersion[]
+
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "report_definitions_created_at_id_idx")
+  @@map("report_definitions")
+}
+
+model ReportDefinitionVersion {
+  id            String           @id @default(uuid()) @db.Uuid
+  definitionId  String           @map("definition_id") @db.Uuid
+  version       Int
+  schemaVersion Int              @map("schema_version")
+  config        Json             @db.JsonB
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  definition    ReportDefinition @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  runs          ReportRun[]
+
+  @@unique([definitionId, version], map: "report_definition_versions_definition_id_version_key")
+  @@index([definitionId, version(sort: Desc)], map: "report_definition_versions_definition_id_version_idx")
+  @@map("report_definition_versions")
+}
+
+model ReportRun {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  definitionVersionId String?                  @map("definition_version_id") @db.Uuid
+  effectiveConfig     Json                     @map("effective_config") @db.JsonB
+  status              ReportRunStatus          @default(QUEUED)
+  clientRequestId     String?                  @unique(map: "report_runs_client_request_id_key") @map("client_request_id")
+  payloadHash         String?                  @map("payload_hash") @db.Char(64)
+  createdAt           DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt           DateTime?                @map("started_at") @db.Timestamptz(3)
+  finishedAt          DateTime?                @map("finished_at") @db.Timestamptz(3)
+  errorCode           String?                  @map("error_code")
+  errorMessage        String?                  @map("error_message")
+  errorRetryable      Boolean?                 @map("error_retryable")
+  definitionVersion   ReportDefinitionVersion? @relation(fields: [definitionVersionId], references: [id], onDelete: Restrict)
+  snapshot            ReportSnapshot?
+
+  @@index([status, createdAt], map: "report_runs_status_created_at_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "report_runs_created_at_id_idx")
+  @@map("report_runs")
+}
+
+model ReportSnapshot {
+  runId             String    @id @map("run_id") @db.Uuid
+  reportKind        String    @map("report_kind")
+  resultRows        Json      @map("result_rows") @db.JsonB
+  observations      Json      @db.JsonB
+  coverage          Json      @db.JsonB
+  warnings          Json      @db.JsonB
+  provenance        Json      @db.JsonB
+  transportComplete Boolean   @map("transport_complete")
+  engineVersion     String    @map("engine_version")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  run               ReportRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@map("report_snapshots")
+}
